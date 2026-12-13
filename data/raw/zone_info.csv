@@ -1,0 +1,8 @@
+h3_cell,zone_name,population,elderly_share,general_beds,icu_beds
+87608b460ffffff,Zone-1,60795,0.16,161,24
+87608b461ffffff,Zone-2,56284,0.09,172,18
+87608b462ffffff,Zone-3,82194,0.12,113,14
+87608b463ffffff,Zone-4,46685,0.08,177,23
+87608b464ffffff,Zone-5,47433,0.09,110,12
+87608b465ffffff,Zone-6,64769,0.12,178,12
+87608b466ffffff,Zone-7,86434,0.13,131,27
