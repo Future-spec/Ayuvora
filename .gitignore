@@ -1,0 +1,10 @@
+# Viva guide — keep local, do not push to git
+VIVA_GUIDE.md
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyc
+
+# Generated model outputs
+models/output/

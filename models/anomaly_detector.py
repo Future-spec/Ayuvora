@@ -212,7 +212,7 @@ def evaluate(daily, ground_truth):
     """
     Compare detected alerts against injected outbreak ground truth.
     Evaluation only on days >= BASELINE_DAYS (post-baseline period).
-    Handles missing ground truth gracefully (Parth's real data).
+    Handles missing ground truth gracefully (raw data).
     """
     affected_cells = set(str(c) for c in ground_truth.get("affected_cells", []))
     start_date = ground_truth.get("start_date")
