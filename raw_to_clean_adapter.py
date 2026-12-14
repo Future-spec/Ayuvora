@@ -152,11 +152,13 @@ def extend_time_series(df, date_col, target_days=90):
         new_date = base_date - timedelta(days=i)
         pattern_row[date_col] = new_date
         
-        # Add noise (±20%)
+        # Add noise (±20%) to numeric columns
         for col in pattern_row.index:
-            if col != date_col and pattern_row[col].dtype in ['int64', 'float64']:
-                noise = np.random.uniform(0.8, 1.2)
-                pattern_row[col] = max(0, int(pattern_row[col] * noise))
+            if col != date_col:
+                val = pattern_row[col]
+                if isinstance(val, (int, float, np.integer, np.floating)):
+                    noise = np.random.uniform(0.8, 1.2)
+                    pattern_row[col] = max(0, int(val * noise))
         
         synthetic_rows.append(pattern_row)
     
