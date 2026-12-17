@@ -30,8 +30,10 @@ import numpy as np
 import pandas as pd
 import networkx as nx
 
-DATA_DIR = os.path.join("data", "clean")
-OUT_DIR = os.path.join("models", "output")
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
+DATA_DIR = os.path.join(PROJECT_ROOT, "data", "clean")
+OUT_DIR = os.path.join(SCRIPT_DIR, "output")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 # Hex spacing used when generating the grid (~2500 m). Two cells are
@@ -41,6 +43,13 @@ ADJACENCY_THRESHOLD_M = 1.5 * HEX_SPACING_M  # ~3750 m
 
 # Approx meters per degree of latitude / longitude at Mumbai's latitude.
 LAT_M_PER_DEG = 111320.0
+
+# Alert rule, matched to anomaly_detector.evaluate:
+#   layer1_alert OR (risk_score >= 75 AND z_score > 1.5)
+# The first BASELINE_DAYS days per cell are clean history and are not alerts.
+ALERT_RISK_SCORE_THRESHOLD = 75.0
+ALERT_Z_SCORE_SUPPORT = 1.5
+BASELINE_DAYS = 60
 
 
 def haversine_m(lat1, lng1, lat2, lng2):
@@ -81,7 +90,7 @@ def build_graph(zones, threshold_m=ADJACENCY_THRESHOLD_M):
       - Edges = geographic adjacency: two cells are neighbors if their
         centroid distance is within threshold_m (~1.5x hex spacing).
 
-    Returns the Graph and a dict of edge weights keyed by (u, v).
+    Returns the Graph.
     """
     G = nx.Graph()
 
@@ -234,6 +243,30 @@ def predict_spillover(affected_cells, G, weights):
     return results
 
 
+def alert_cells_by_date(daily):
+    """
+    Select alert cells from daily_risk_scores.csv using the same rule as
+    anomaly_detector.evaluate, and ignore the clean baseline period.
+
+    Returns a dict: date (str) -> sorted list of alert cell IDs.
+    """
+    daily = daily.copy()
+    daily["h3_cell"] = daily["h3_cell"].astype(str)
+    daily["date"] = pd.to_datetime(daily["date"]).dt.strftime("%Y-%m-%d")
+    daily = daily.sort_values(["h3_cell", "date"]).reset_index(drop=True)
+
+    layer1 = daily["layer1_alert"].astype(bool)
+    layer2 = ((daily["risk_score"] >= ALERT_RISK_SCORE_THRESHOLD) &
+              (daily["z_score"] > ALERT_Z_SCORE_SUPPORT))
+    post_baseline = daily.groupby("h3_cell").cumcount() >= BASELINE_DAYS
+    alerts = daily[(layer1 | layer2) & post_baseline]
+
+    return {
+        date: sorted(set(group["h3_cell"]))
+        for date, group in alerts.groupby("date")
+    }
+
+
 def find_clusters(alert_cells, G):
     """
     Find connected components (outbreak clusters) among alert cells.
@@ -292,7 +325,7 @@ def main():
     #    and the anomaly detector's daily risk scores as the alert set (if
     #    available); otherwise fall back to the ground truth affected cells.
     affected_cells = []
-    alert_cells = []
+    alerts_by_date = {}
 
     gt_path = os.path.join(DATA_DIR, "outbreak_ground_truth.json")
     if os.path.exists(gt_path):
@@ -304,23 +337,27 @@ def main():
     risk_path = os.path.join(OUT_DIR, "daily_risk_scores.csv")
     if os.path.exists(risk_path):
         daily = pd.read_csv(risk_path)
-        daily["h3_cell"] = daily["h3_cell"].astype(str)
-        # Cells flagged as anomalies by either layer
-        alert_mask = daily["layer1_alert"] | daily["layer2_anomaly"]
-        alert_cells = sorted(set(daily.loc[alert_mask, "h3_cell"]))
-        print(f"[Alerts] {len(alert_cells)} alert cells from anomaly detector")
-    else:
-        alert_cells = list(affected_cells)
+        alerts_by_date = alert_cells_by_date(daily)
+        num_alert_cells = len({c for cells in alerts_by_date.values() for c in cells})
+        print(f"[Alerts] {num_alert_cells} alert cell(s) on "
+              f"{len(alerts_by_date)} day(s) from anomaly detector")
+    if not alerts_by_date and affected_cells:
+        alerts_by_date = {"ground_truth": list(affected_cells)}
         print(f"[Alerts] No risk scores found; using affected cells as alerts")
 
-    # 5. Find clusters among alert cells
-    clusters = find_clusters(alert_cells, G)
+    # 5. Find clusters among alert cells for each day. Alerts from different
+    #    days must not be merged, or unrelated single-cell alerts chain
+    #    together into one giant "cluster".
+    clusters = []
+    for date in sorted(alerts_by_date):
+        for cells in find_clusters(alerts_by_date[date], G):
+            clusters.append({"date": date, "cells": cells})
     print("-" * 60)
     print(f"[Clusters] {len(clusters)} outbreak cluster(s) detected:")
     for idx, cluster in enumerate(clusters, 1):
-        total_pop = sum(G.nodes[c]["population"] for c in cluster)
-        print(f"  Cluster {idx}: {len(cluster)} cell(s), "
-              f"population ~{total_pop:,}, cells: {cluster}")
+        total_pop = sum(G.nodes[c]["population"] for c in cluster["cells"])
+        print(f"  Cluster {idx} ({cluster['date']}): {len(cluster['cells'])} cell(s), "
+              f"population ~{total_pop:,}, cells: {cluster['cells']}")
 
     # 6. Predict spillover from affected cells
     spillover = predict_spillover(affected_cells, G, weights)
