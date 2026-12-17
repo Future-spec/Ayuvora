@@ -1,10 +1,10 @@
-# AyuOra
+# Ayuvora
 
 Data Analysis Explanation
 
 # AyuOra — Viva Guide (Simple Explanation)
 
-## What is AyuOra?
+## What is Ayuvora?
 AyuOra is a **Public Health Outbreak Detection & Response Intelligence** platform. It helps health officials detect disease outbreaks early, see how they might spread, predict hospital bed shortages, and test interventions before deploying resources.
 
 Think of it like a **weather radar for disease outbreaks** — instead of waiting for lab reports (which take days), it spots unusual spikes in clinic visits and pharmacy sales to catch outbreaks early.
