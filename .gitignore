@@ -12,8 +12,5 @@ data/clean/
 # Generated model outputs
 models/output/
 
-# Frontend prototype (not part of core pipeline)
-frontend/
-
 # Demo/PPT assets
 Ayuvora_TechFiesta.pptx
