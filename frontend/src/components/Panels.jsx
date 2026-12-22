@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { ZONES, SIGNALS } from '../services/data'
 
 export function Card({ title, note, children }) {
   return (
@@ -17,10 +16,10 @@ const Bar = ({ value, color = '#e11d5c' }) => (
   </div>
 )
 
-export function Signals() {
+export function Signals({ signals }) {
   return (
     <Card title="Early signal engine" note="Clinics and pharmacies spike before labs confirm">
-      {SIGNALS.map(([label, change]) => (
+      {signals.map(([label, change]) => (
         <div key={label} className="flex justify-between py-1 text-sm">
           <span>{label}</span><b className="text-[#e11d5c]">{change}</b>
         </div>
@@ -70,44 +69,37 @@ export function Sandbox() {
   )
 }
 
-export function Alert({ name }) {
-  const z = ZONES[name]
+export function Alert({ name, zones }) {
+  const z = zones[name]
   return (
     <Card title="Explainable alert" note="Why this alert fired">
       <p className="text-lg font-bold text-[#e11d5c]">{name}: {z.level} risk, {z.score}</p>
-      {z.reasons.map(([label, value]) => (
+      {z.reasons.map(([label, change, value]) => (
         <div key={label} className="mt-1 flex items-center gap-2 text-xs">
-          <span className="w-40">{label}</span><Bar value={value} />
+          <span className="w-40">{label} {change}</span><Bar value={value} />
         </div>
       ))}
-      <p className="mt-2 rounded-lg bg-[#201c4a] p-2 text-xs text-white">Suggested: send a testing van and check the water source</p>
+      <p className="mt-2 rounded-lg bg-[#201c4a] p-2 text-xs text-white">Suggested: review the contributing signals and coordinate an appropriate local response.</p>
     </Card>
   )
 }
 
 export function Forecast() {
   return (
-    <Card title="14-day case forecast" note="Andheri and Kurla zones against bed capacity">
-      <svg viewBox="0 0 200 90" className="w-full" role="img" aria-label="Forecast crosses bed capacity on day 9">
-        <line x1="0" y1="35" x2="200" y2="35" stroke="#201c4a" strokeDasharray="3 3" />
-        <path d="M0 80 Q70 76 100 50" fill="none" stroke="#201c4a" strokeWidth="2.5" />
-        <path d="M100 50 Q150 34 200 15" fill="none" stroke="#e11d5c" strokeWidth="2.5" strokeDasharray="5 4" />
-        <circle cx="150" cy="33" r="5" fill="#fff" stroke="#e11d5c" strokeWidth="2.5" />
-        <text x="0" y="30" fontSize="8">Bed capacity</text>
-        <text x="142" y="48" fontSize="8">Shortage, day 9</text>
-      </svg>
+    <Card title="14-day case forecast" note="Forecast requires a forecast output and bed-capacity data">
+      <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">No forecasting or bed-capacity dataset is present. Forecast is unavailable until those records are supplied.</p>
     </Card>
   )
 }
 
-export function Priority() {
-  const rows = [['Andheri', 90, '#e11d5c'], ['Kurla', 70, '#ff9f1c'], ['Powai', 100, '#14b8a6']]
+export function Priority({ zones }) {
+  const rows = Object.entries(zones).sort(([, a], [, b]) => b.score - a.score)
   return (
     <Card title="Hospital priority" note="Days until beds run short">
-      {rows.map(([name, value, color]) => (
+      {rows.map(([name, zone]) => (
         <div key={name} className="flex items-center gap-2 py-1 text-sm">
-          <span className="w-16">{name}</span><Bar value={name === 'Powai' ? value : value * 0.7} color={color} />
-          <b className="w-16 text-right">{ZONES[name].days}</b>
+          <span className="w-24 truncate">{name}</span><Bar value={zone.score * 100} color={zone.level === 'high' ? '#e11d5c' : zone.level === 'medium' ? '#ff9f1c' : '#ffc857'} />
+          <b className="w-16 text-right">{zone.days}</b>
         </div>
       ))}
     </Card>
