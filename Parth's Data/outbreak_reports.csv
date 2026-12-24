@@ -1,0 +1,6 @@
+﻿outbreak_id,report_date,area_id,area_name,disease,cases,deaths,start_date,status,comments,data_origin,is_simulated
+SIM-PUNE-2026-001,2026-10-07,PUN05,Hadapsar,Dengue,160,0,2026-09-08,Under Surveillance,Synthetic demonstration event generated from simulated clinic signals; not an official outbreak report.,SIMULATED,TRUE
+SIM-PUNE-2026-002,2026-10-14,PUN08,Kondhwa,Dengue,115,0,2026-09-16,Under Surveillance,Synthetic demonstration event generated from simulated clinic signals; not an official outbreak report.,SIMULATED,TRUE
+SIM-PUNE-2026-003,2026-10-17,PUN09,Bibwewadi,Dengue,77,0,2026-09-23,Under Surveillance,Synthetic demonstration event generated from simulated clinic signals; not an official outbreak report.,SIMULATED,TRUE
+SIM-PUNE-2026-004,2026-10-22,PUN03,Kothrud,Dengue,51,0,2026-10-01,Under Surveillance,Synthetic demonstration event generated from simulated clinic signals; not an official outbreak report.,SIMULATED,TRUE
+SIM-PUNE-2026-005,2026-10-12,PUN07,Yerawada,Malaria,69,0,2026-09-18,Under Surveillance,Synthetic demonstration event generated from simulated clinic signals; not an official outbreak report.,SIMULATED,TRUE
