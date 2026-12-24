@@ -15,7 +15,7 @@ import {
 
 import 'leaflet/dist/leaflet.css'
 
-const DEFAULT_H3_RESOLUTION = 8
+const DEFAULT_H3_RESOLUTION = 7
 
 function getHexagon(zone) {
   // Prefer the H3 cell supplied by the analytics pipeline.
