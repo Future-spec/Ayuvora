@@ -28,6 +28,8 @@ import os
 import json
 import numpy as np
 import pandas as pd
+from pathlib import Path
+from datetime import timedelta
 
 # Try importing statsmodels; if unavailable we fall back to pure-numpy MA.
 try:
@@ -378,6 +380,181 @@ def main():
     print(f"Saved: {out_path}")
     print("=" * 60)
     print("Forecasting complete.")
+
+
+# ---------------------------------------------------------------------------
+# Integrated uploaded-data workflow (daily_area_features.csv)
+# ---------------------------------------------------------------------------
+
+def _seasonal_naive_forecast(series, horizon=HORIZON, period=SEASONAL_PERIOD):
+    series = np.asarray(series, dtype=float)
+    if series.size == 0:
+        return np.zeros(horizon, dtype=float)
+    if series.size < period:
+        return np.full(horizon, float(series[-1]), dtype=float)
+    last_cycle = series[-period:]
+    return np.array([float(last_cycle[h % period]) for h in range(horizon)], dtype=float)
+
+
+def _backtest_clinic(series, horizon=HORIZON):
+    series = [float(x) for x in series]
+    n = len(series)
+    min_train = max(SEASONAL_PERIOD * 2, 14)
+    holt_abs = []
+    holt_sq = []
+    naive_abs = []
+    naive_sq = []
+    windows = 0
+    holt_errors_all = []
+    naive_errors_all = []
+    for t in range(min_train, n - horizon + 1):
+        train = series[:t]
+        actual = series[t:t + horizon]
+        fc_holt, _ = fit_and_forecast(train, horizon=horizon)
+        fc_naive = _seasonal_naive_forecast(train, horizon=horizon)
+        for a, p in zip(actual, fc_holt):
+            holt_abs.append(abs(a - p))
+            holt_sq.append((a - p) ** 2)
+            holt_errors_all.append(a - p)
+        for a, p in zip(actual, fc_naive):
+            naive_abs.append(abs(a - p))
+            naive_sq.append((a - p) ** 2)
+            naive_errors_all.append(a - p)
+        windows += 1
+    if windows == 0:
+        return {
+            "windows": 0,
+            "sufficient_data": False,
+            "holt_mae": None,
+            "holt_rmse": None,
+            "seasonal_naive_mae": None,
+            "seasonal_naive_rmse": None,
+            "holt_errors": [],
+            "naive_errors": [],
+        }
+    return {
+        "windows": windows,
+        "sufficient_data": True,
+        "holt_mae": round(sum(holt_abs) / len(holt_abs), 3),
+        "holt_rmse": round((sum(holt_sq) / len(holt_sq)) ** 0.5, 3),
+        "seasonal_naive_mae": round(sum(naive_abs) / len(naive_abs), 3),
+        "seasonal_naive_rmse": round((sum(naive_sq) / len(naive_sq)) ** 0.5, 3),
+        "holt_errors": holt_errors_all,
+        "naive_errors": naive_errors_all,
+    }
+
+
+def load_daily_area_features(processed_dir):
+    import pandas as pd
+    processed = Path(processed_dir)
+    daily_path = processed / "daily_area_features.csv"
+    areas_path = processed / "area_metadata_clean.csv"
+    daily = pd.read_csv(daily_path)
+    areas = pd.read_csv(areas_path) if areas_path.exists() else pd.DataFrame()
+    # aggregate clinic visits by area/date (already daily; ensure one row)
+    daily = daily[["date", "area_id", "clinic_visits"]].copy()
+    daily["date"] = pd.to_datetime(daily["date"])
+    name_map = {}
+    if not areas.empty and "area_id" in areas.columns and "area_name" in areas.columns:
+        name_map = dict(zip(areas["area_id"].astype(str), areas["area_name"].astype(str)))
+    return daily, name_map
+
+
+def forecast_area(area_id, area_name, daily_df, horizon=HORIZON):
+    import pandas as pd
+    cell_df = daily_df[daily_df["area_id"].astype(str) == str(area_id)].sort_values("date")
+    series = cell_df["clinic_visits"].astype(float).tolist() if not cell_df.empty else []
+    dates = [pd.to_datetime(d).date().isoformat() for d in cell_df["date"]] if not cell_df.empty else []
+    if cell_df.empty:
+        last_date = None
+    else:
+        last_date = pd.to_datetime(cell_df["date"].iloc[-1])
+    forecast_dates = [(last_date + pd.Timedelta(days=i + 1)).date().isoformat() for i in range(horizon)] if last_date is not None else []
+    forecast, model_used = fit_and_forecast(series, horizon=horizon) if series else (np.zeros(horizon), "moving_average")
+    bt = _backtest_clinic(series, horizon=horizon)
+    # uncertainty from holt errors if enough
+    errors = bt.get("holt_errors", []) if model_used == "holt_winters" else bt.get("naive_errors", [])
+    if len(errors) >= horizon:
+        std = float(np.std(errors, ddof=1))
+        margin = 1.96 * std
+        lower = [float(max(0.0, v - margin)) for v in forecast]
+        upper = [float(v + margin) for v in forecast]
+        uncertainty = {
+            "available": True,
+            "method": "Empirical 95% interval from rolling-origin backtesting residuals.",
+            "lower": [round(x, 2) for x in lower],
+            "upper": [round(x, 2) for x in upper],
+            "residual_std": round(std, 3),
+            "limitations": "Based on historical backtesting errors; not a calibrated prediction interval.",
+        }
+    else:
+        uncertainty = {"available": False, "reason": "Insufficient historical forecast errors."}
+
+    if model_used == "holt_winters":
+        model_name = "Holt-Winters (additive trend, 7-day seasonality)"
+    else:
+        model_name = "7-day moving average fallback"
+
+    bt_out = {k: v for k, v in bt.items() if k not in ("holt_errors", "naive_errors")}
+
+    return {
+        "area_id": str(area_id),
+        "area_name": area_name,
+        "status": "available" if series else "unavailable",
+        "historical": {"dates": dates, "visits": [round(float(v), 2) for v in series]},
+        "current_visits": None if not series else round(float(series[-1]), 2),
+        "forecast_dates": forecast_dates,
+        "forecast_visits": [round(float(v), 2) for v in forecast],
+        "model_name": model_name,
+        "backtesting": bt_out,
+        "hospital_capacity": {
+            "available": False,
+            "message": "Hospital capacity forecasting is unavailable because hospital capacity data and explicit admission/length-of-stay assumptions were not supplied.",
+        },
+        "uncertainty": uncertainty,
+        "label": "Predicted clinic visits, not predicted confirmed infections.",
+    }
+
+
+def run_integrated(processed_dir):
+    import pandas as pd
+    processed = Path(processed_dir)
+    daily, name_map = load_daily_area_features(processed)
+    areas = sorted(daily["area_id"].astype(str).unique().tolist())
+    areas_out = {}
+    overall_available = False
+    for area_id in areas:
+        area_name = name_map.get(area_id, area_id)
+        res = forecast_area(area_id, area_name, daily, horizon=HORIZON)
+        areas_out[area_id] = res
+        if res.get("status") == "available":
+            overall_available = True
+    result = {
+        "available": overall_available,
+        "status": "available" if overall_available else "unavailable",
+        "horizon_days": HORIZON,
+        "areas": areas_out,
+        "label": "Predicted clinic visits, not predicted confirmed infections.",
+        "limitations": [
+            "Predicted clinic visits, not predicted confirmed infections.",
+            "Hospital capacity forecasting unavailable without hospital capacity data and explicit admission/length-of-stay assumptions.",
+        ],
+    }
+    out_path = processed / "clinic_forecast.json"
+    out_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return result
+
+
+# Preserve original standalone main unless integrated env is provided.
+_original_main = main
+
+
+def main():
+    processed_dir = os.environ.get("AYUVORA_PROCESSED_DIR")
+    if processed_dir:
+        run_integrated(processed_dir)
+    else:
+        _original_main()
 
 
 if __name__ == "__main__":

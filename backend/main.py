@@ -81,6 +81,35 @@ def number(value: Any) -> float | None:
         return None
 
 
+def load_forecast(folder: Path) -> dict[str, Any]:
+    risk_path = folder / "forecast_risk.json"
+    clinic_path = folder / "clinic_forecast.json"
+    error_path = folder / "forecast_error.txt"
+    risk_data = None
+    clinic_data = None
+    error = None
+    if error_path.exists():
+        error = error_path.read_text(encoding="utf-8").strip()
+    try:
+        if risk_path.exists():
+            risk_data = json.loads(risk_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        error = f"Risk forecast could not be read: {exc}"
+    try:
+        if clinic_path.exists():
+            clinic_data = json.loads(clinic_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        error = (error + "; " if error else "") + f"Clinic forecast could not be read: {exc}"
+    available = bool(risk_data and risk_data.get("available")) or bool(clinic_data and clinic_data.get("available"))
+    return {
+        "available": available,
+        "status": "available" if available else (risk_data or {}).get("status", "unavailable") if risk_data else "unavailable",
+        "risk": risk_data,
+        "clinic_demand": clinic_data,
+        "error": error,
+    }
+
+
 def result_payload(folder: Path, analysis_id: str) -> dict[str, Any]:
     areas = read_rows(folder / "area_metadata_clean.csv")
     mobility = read_rows(folder / "mobility_edges_clean.csv")
@@ -100,10 +129,12 @@ def result_payload(folder: Path, analysis_id: str) -> dict[str, Any]:
             current = number(row.get(field)); anomaly = number(row.get(score_field))
             if current is not None and anomaly is not None:
                 evidence.append({"feature": field, "label": label, "current_value": current, "anomaly_score": anomaly, "reason": f"{label} contributed an anomaly score of {anomaly:.1f}/100 against the preceding rolling baseline."})
-        zones[area.get("area_name", row["area_id"])] = {"id": row["area_id"], "pos": [number(area.get("latitude")), number(area.get("longitude"))], "level": level, "score": score, "date": latest_date, "baseline_days": row.get("baseline_days_used"), "components": components, "contributions": contributions, "reasons": evidence, "explanation": row.get("risk_explanation", "")}
+        zones[area.get("area_name", row["area_id"])] = {"id": row["area_id"], "name": area.get("area_name", row["area_id"]), "pos": [number(area.get("latitude")), number(area.get("longitude"))], "h3_cell": area.get("h3_cell"), "h3_resolution": number(area.get("h3_resolution")), "area_type": area.get("area_type"), "risk_level": level, "level": level, "score": score, "date": latest_date, "baseline_days": row.get("baseline_days_used"), "components": components, "contributions": contributions, "reasons": evidence, "explanation": row.get("risk_explanation", "")}
     names = {row["area_id"]: row.get("area_name", row["area_id"]) for row in areas}
     edges = [{"from": names.get(row["origin_area_id"], row["origin_area_id"]), "to": names.get(row["destination_area_id"], row["destination_area_id"]), "trips": number(row.get("estimated_daily_trips")) or 0} for row in mobility]
-    return {"analysis_id": analysis_id, "latest_date": latest_date, "zones": zones, "edges": edges, "forecast": {"available": False, "message": "Forecast output is not connected to uploaded analysis data."}, "provenance": sorted({row.get("dataset_label", "UNKNOWN") for row in risk}), "method": "Interpretable rolling robust-anomaly heuristic; not a disease probability or clinical prediction."}
+
+    forecast = load_forecast(folder)
+    return {"analysis_id": analysis_id, "latest_date": latest_date, "zones": zones, "edges": edges, "forecast": forecast, "provenance": sorted({row.get("dataset_label", "UNKNOWN") for row in risk}), "method": "Interpretable rolling robust-anomaly heuristic; not a disease probability or clinical prediction."}
 
 
 @app.get("/api/health")
@@ -141,6 +172,15 @@ async def analyse(files: list[UploadFile] = File(...), roles: str | None = None)
         if missing: raise ValueError(f"Missing required datasets: {', '.join(sorted(missing))}.")
         run_script(ROOT / "scripts" / "prepare_data.py", {"AYUVORA_INPUT_DIR": str(input_dir), "AYUVORA_OUTPUT_DIR": str(output_dir)})
         run_script(ROOT / "scripts" / "calculate_risk_scores.py", {"AYUVORA_PROCESSED_DIR": str(output_dir)})
+        try:
+            run_script(ROOT / "scripts" / "forecast_risk.py", {"AYUVORA_PROCESSED_DIR": str(output_dir)})
+        except Exception as exc:
+            (output_dir / "forecast_error.txt").write_text(str(exc), encoding="utf-8")
+        try:
+            run_script(ROOT / "models" / "forecasting.py", {"AYUVORA_PROCESSED_DIR": str(output_dir)})
+        except Exception as exc:
+            existing = (output_dir / "forecast_error.txt").read_text(encoding="utf-8") if (output_dir / "forecast_error.txt").exists() else ""
+            (output_dir / "forecast_error.txt").write_text((existing + "\n" + str(exc)).strip(), encoding="utf-8")
         analysis_id = folder.name; ANALYSES[analysis_id] = folder
         return result_payload(output_dir, analysis_id)
     except Exception as exc:
@@ -168,20 +208,159 @@ class SandboxRequest(BaseModel):
 def sandbox(analysis_id: str, request: SandboxRequest) -> dict[str, Any]:
     folder = ANALYSES.get(analysis_id)
     if not folder or not folder.exists(): raise HTTPException(404, "Analysis not found.")
-    data = result_payload(folder / "processed", analysis_id)
-    names = data["zones"]; selected = set(request.isolation_zones)
-    inbound = {name: 0.0 for name in names}; adjusted = {name: 0.0 for name in names}
-    for edge in data["edges"]:
-        trips = edge["trips"]; multiplier = 1 - request.activity_reduction
-        if edge["from"] in selected or edge["to"] in selected: multiplier *= 1 - request.isolation_intensity
-        inbound[edge["to"]] += trips; adjusted[edge["to"]] += trips * multiplier
+    processed = folder / "processed"
+    data = result_payload(processed, analysis_id)
+    names = list(data["zones"].keys())
+    name_set = set(names)
+    selected_iso = set(request.isolation_zones)
+    selected_vax = set(request.vaccination_zones)
+
+    # latest observation date and its mobility week
+    risk_rows = read_rows(processed / "risk_scores_daily.csv")
+    latest_date = max(row["date"] for row in risk_rows)
+    base_date = min(row["date"] for row in risk_rows)
+    from datetime import date as _date, timedelta as _td
+    base = _date.fromisoformat(base_date)
+    latest = _date.fromisoformat(latest_date)
+    week_start = (base + _td(days=((latest - base).days // 7) * 7)).isoformat()
+
+    # origin clinic scores from matching daily risk record
+    origin_clinic: dict[str, float | None] = {}
+    for row in risk_rows:
+        if row["date"] == latest_date:
+            origin_clinic[row["area_id"]] = number(row.get("clinic_score"))
+    area_id_by_name = {z["id"]: name for name, z in data["zones"].items()}
+    # reverse map name -> id
+    name_to_id = {z.get("name", name): z["id"] for name, z in data["zones"].items()}
+    # ensure identity
+    for name, z in data["zones"].items():
+        name_to_id[name] = z["id"]
+
+    mobility_rows = read_rows(processed / "mobility_edges_clean.csv")
+    filtered_edges = [r for r in mobility_rows if r.get("week_start") == week_start]
+
+    # area names from areas file
+    areas_rows = read_rows(processed / "area_metadata_clean.csv")
+    area_name_by_id = {r["area_id"]: r.get("area_name", r["area_id"]) for r in areas_rows}
+
+    baseline_exposure = {name: 0.0 for name in names}
+    adjusted_exposure_raw = {name: 0.0 for name in names}
+    baseline_trips_by_area = {name: 0.0 for name in names}
+    adjusted_trips_by_area = {name: 0.0 for name in names}
+    usable_links = 0
+    unavailable_links = 0
+    total_baseline_trips = 0.0
+    total_adjusted_trips = 0.0
+    edge_records = []
+
+    for row in filtered_edges:
+        origin_id = row["origin_area_id"]
+        dest_id = row["destination_area_id"]
+        origin_name = area_name_by_id.get(origin_id, origin_id)
+        dest_name = area_name_by_id.get(dest_id, dest_id)
+        if origin_name not in name_set or dest_name not in name_set:
+            continue
+        trips = number(row.get("estimated_daily_trips")) or 0.0
+        isolation_mult = 1.0
+        if origin_name in selected_iso or dest_name in selected_iso:
+            isolation_mult *= (1.0 - request.isolation_intensity)
+        adjusted_trips = trips * (1.0 - request.activity_reduction) * isolation_mult
+        origin_score = origin_clinic.get(origin_id)
+        if origin_score is None:
+            unavailable_links += 1
+            usable = False
+        else:
+            usable_links += 1
+            usable = True
+            baseline_exposure[dest_name] += trips * origin_score / 100.0
+            adjusted_exposure_raw[dest_name] += adjusted_trips * origin_score / 100.0
+        baseline_trips_by_area[dest_name] += trips
+        adjusted_trips_by_area[dest_name] += adjusted_trips
+        total_baseline_trips += trips
+        total_adjusted_trips += adjusted_trips
+        edge_records.append({
+            "from": origin_name,
+            "to": dest_name,
+            "baseline_trips": round(trips, 2),
+            "adjusted_trips": round(adjusted_trips, 2),
+            "origin_clinic_score": None if origin_score is None else round(origin_score, 2),
+            "usable": usable,
+        })
+
+    susceptibility = {}
+    for name in names:
+        if name in selected_vax:
+            susceptibility[name] = 1.0 - (request.vaccination_coverage * request.protection_factor)
+        else:
+            susceptibility[name] = 1.0
+
+    intervention_exposure = {}
+    for name in names:
+        intervention_exposure[name] = adjusted_exposure_raw[name] * susceptibility[name]
+
     changes = []
-    for name, zone in names.items():
-        susceptibility = 1 - (request.vaccination_coverage * request.protection_factor if name in set(request.vaccination_zones) else 0)
-        baseline = inbound[name] * (zone["score"] or 0) / 100
-        intervention = adjusted[name] * (zone["score"] or 0) / 100 * susceptibility
-        changes.append({"area_name": name, "baseline_exposure": round(baseline, 2), "intervention_exposure": round(intervention, 2), "relative_change_percent": round((intervention - baseline) / baseline * 100, 1) if baseline else None})
-    return {"analysis_id": analysis_id, "assumptions": {"protection_factor": request.protection_factor, "label": "Illustrative network-exposure simulation; not infections prevented or clinical effectiveness."}, "changes": changes, "baseline_unchanged": True}
+    for name in names:
+        baseline = baseline_exposure[name]
+        intervention = intervention_exposure[name]
+        abs_change = intervention - baseline
+        pct_change = (abs_change / baseline * 100.0) if baseline else None
+        changes.append({
+            "area_name": name,
+            "baseline_exposure": round(baseline, 2),
+            "intervention_exposure": round(intervention, 2),
+            "absolute_change": round(abs_change, 2),
+            "relative_change_percent": None if pct_change is None else round(pct_change, 1),
+            "baseline_trips": round(baseline_trips_by_area[name], 2),
+            "adjusted_trips": round(adjusted_trips_by_area[name], 2),
+            "susceptibility_multiplier": round(susceptibility[name], 4),
+        })
+
+    total_baseline_exposure = sum(baseline_exposure.values())
+    total_intervention_exposure = sum(intervention_exposure.values())
+    total_abs_change = total_intervention_exposure - total_baseline_exposure
+    total_pct_change = (total_abs_change / total_baseline_exposure * 100.0) if total_baseline_exposure else None
+
+    reductions = sorted(
+        [{"area_name": c["area_name"], "reduction": round(c["baseline_exposure"] - c["intervention_exposure"], 2), "reduction_percent": (round((c["baseline_exposure"] - c["intervention_exposure"]) / c["baseline_exposure"] * 100.0, 1) if c["baseline_exposure"] else None)} for c in changes],
+        key=lambda x: x["reduction"],
+        reverse=True,
+    )
+
+    return {
+        "analysis_id": analysis_id,
+        "observation_date": latest_date,
+        "mobility_week_start": week_start,
+        "baseline_unchanged": True,
+        "assumptions": {
+            "isolation_intensity": request.isolation_intensity,
+            "vaccination_coverage": request.vaccination_coverage,
+            "protection_factor": request.protection_factor,
+            "activity_reduction": request.activity_reduction,
+            "origin_clinic_score_source": "matching daily risk record clinic_score",
+            "exposure_formula": "estimated_daily_trips * origin_clinic_score / 100",
+            "label": "Illustrative network-exposure simulation; not infections prevented, vaccine effectiveness, or clinically validated intervention outcomes.",
+        },
+        "methodology": "Baseline exposure sums incoming mobility contributions using origin clinic scores from the selected observation week. Intervention exposure recomputes trips with activity reduction and isolation multipliers, then applies destination susceptibility multipliers from vaccination. Origin clinic scores come from the matching daily risk record; destination overall risk is not substituted.",
+        "validation": {
+            "usable_links": usable_links,
+            "unavailable_links": unavailable_links,
+            "total_links": usable_links + unavailable_links,
+        },
+        "summary": {
+            "baseline_total_exposure": round(total_baseline_exposure, 2),
+            "intervention_total_exposure": round(total_intervention_exposure, 2),
+            "absolute_change": round(total_abs_change, 2),
+            "percentage_change": None if total_pct_change is None else round(total_pct_change, 1),
+            "baseline_total_trips": round(total_baseline_trips, 2),
+            "adjusted_total_trips": round(total_adjusted_trips, 2),
+        },
+        "baseline_exposure_by_area": {c["area_name"]: c["baseline_exposure"] for c in changes},
+        "intervention_exposure_by_area": {c["area_name"]: c["intervention_exposure"] for c in changes},
+        "changes": changes,
+        "edge_records": edge_records,
+        "largest_reductions": reductions[:5],
+        "disclaimer": "Illustrative network-exposure indices. Not actual infections prevented, vaccine effectiveness estimates, or clinically validated intervention outcomes.",
+    }
 
 
 @app.delete("/api/analysis/{analysis_id}")
