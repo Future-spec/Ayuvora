@@ -40,7 +40,9 @@ ROLE_FILES = {"areas": "area_metadata.csv", "clinic": "clinic_reports.csv", "pha
 ANALYSES: dict[str, Path] = {}
 
 app = FastAPI(title="Ayuvora analysis API", version="1.0")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_methods=["*"], allow_headers=["*"])
+import os as _os
+_cors_origins = _os.environ.get("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
+app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in _cors_origins if o.strip()], allow_methods=["*"], allow_headers=["*"])
 
 
 def safe_name(name: str) -> str:
