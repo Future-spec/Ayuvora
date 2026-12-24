@@ -2,7 +2,6 @@
 import {
   MapContainer,
   TileLayer,
-  Polyline,
   Polygon,
   Tooltip
 } from 'react-leaflet'
@@ -48,7 +47,6 @@ export default function MapView({
   selected,
   onSelect,
   zones = {},
-  spread = [],
   colors
 }) {
   const center = Object.values(zones)[0]?.pos || [0, 0]
@@ -91,23 +89,6 @@ export default function MapView({
         </Polygon>
       ))}
 
-      {/* Mobility connections */}
-      {spread.map(([from, to]) =>
-        zones[from] && zones[to] ? (
-          <Polyline
-            key={`${from}-${to}`}
-            positions={[
-              zones[from].pos,
-              zones[to].pos
-            ]}
-            pathOptions={{
-              color: colors.navy,
-              weight: 3,
-              dashArray: '8 6'
-            }}
-          />
-        ) : null
-      )}
     </MapContainer>
   )
 }

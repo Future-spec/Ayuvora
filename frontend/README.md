@@ -1,4 +1,12 @@
-# React + Vite
+# Ayuvora frontend
+
+The infectious-disease response sandbox is a local, static prototype available before or after CSV analysis. It covers dengue, malaria, influenza, COVID-19, and cholera with general prevention, care, and warning-sign information. It does not use an AI agent, diagnose illness, or connect to real-time case surveillance. Uploaded example outbreak reports are synthetic and must not be presented as current real-world case counts.
+
+Use an official local public-health source for current outbreak information and a healthcare professional for medical care. The sandbox links to WHO and CDC disease guidance.
+
+Run the frontend with `npm run dev`, and check it with `npm run lint` and `npm run build`.
+
+## React + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
