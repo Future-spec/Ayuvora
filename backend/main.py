@@ -21,7 +21,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from backend.csv_encoding import CSVEncodingError, decode_csv_bytes
+from csv_encoding import CSVEncodingError, decode_csv_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK_ROOT = Path(os.environ.get("AYUVORA_WORK_ROOT", tempfile.gettempdir())) / "ayuvora-analyses"
