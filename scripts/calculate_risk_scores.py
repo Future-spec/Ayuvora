@@ -28,7 +28,7 @@ from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = SCRIPT_DIR.parent if SCRIPT_DIR.name.lower() == "scripts" else SCRIPT_DIR
-PROCESSED_DIR = PROJECT_DIR / "data" / "processed"
+PROCESSED_DIR = Path(__import__("os").environ.get("AYUVORA_PROCESSED_DIR", PROJECT_DIR / "data" / "processed"))
 
 DAILY_FEATURES_FILE = PROCESSED_DIR / "daily_area_features.csv"
 MOBILITY_FILE = PROCESSED_DIR / "mobility_edges_clean.csv"
@@ -262,9 +262,9 @@ def load_daily_features() -> list[dict[str, Any]]:
             raise ValueError(
                 f"Blank area_id or area_name in {DAILY_FEATURES_FILE.name}, row {row_number}."
             )
-        if label != "SIMULATED":
+        if label not in {"SIMULATED", "OBSERVED", "MIXED", "UNKNOWN"}:
             raise ValueError(
-                f"Expected SIMULATED data in {DAILY_FEATURES_FILE.name}, row {row_number}; "
+                f"Expected SIMULATED, OBSERVED, MIXED or UNKNOWN data in {DAILY_FEATURES_FILE.name}, row {row_number}; "
                 f"found dataset_label={raw['dataset_label']!r}."
             )
 
@@ -283,7 +283,7 @@ def load_daily_features() -> list[dict[str, Any]]:
             "week_start": week_start.isoformat(),
             "area_id": area_id,
             "area_name": area_name,
-            "dataset_label": "SIMULATED",
+            "dataset_label": label,
         }
 
         for column in numeric_columns:

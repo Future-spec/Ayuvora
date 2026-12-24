@@ -12,6 +12,11 @@ from __future__ import annotations
 from datetime import date, timedelta
 from pathlib import Path
 import sys
+import io
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from backend.csv_encoding import read_csv_text
 
 try:
     import polars as pl
@@ -28,8 +33,8 @@ except ImportError as exc:  # Friendly dependency error for first-time setup.
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = SCRIPT_DIR.parent
-INPUT_DIR = PROJECT_DIR / "data" / "simulated"
-OUTPUT_DIR = PROJECT_DIR / "data" / "processed"
+INPUT_DIR = Path(__import__("os").environ.get("AYUVORA_INPUT_DIR", PROJECT_DIR / "data" / "simulated"))
+OUTPUT_DIR = Path(__import__("os").environ.get("AYUVORA_OUTPUT_DIR", PROJECT_DIR / "data" / "processed"))
 
 FILES = {
     "areas": INPUT_DIR / "area_metadata.csv",
@@ -90,7 +95,8 @@ def load_csv(name: str) -> pl.DataFrame:
             "Check that the simulated CSV files are inside data/simulated/."
         )
 
-    frame = pl.read_csv(path, infer_schema_length=10_000)
+    decoded, _encoding = read_csv_text(path)
+    frame = pl.read_csv(io.BytesIO(decoded.encode("utf-8")), infer_schema_length=10_000)
     missing = REQUIRED_COLUMNS[name] - set(frame.columns)
     if missing:
         raise ValueError(
@@ -178,7 +184,7 @@ def ensure_known_areas(
 # ---------------------------------------------------------------------------
 
 print("Ayuvora data preparation started")
-print(f"Reading simulated data from: {INPUT_DIR}")
+print(f"Reading uploaded data from: {INPUT_DIR}")
 
 areas = load_csv("areas")
 clinic = load_csv("clinic")
@@ -374,8 +380,15 @@ columns_to_drop = [
 if columns_to_drop:
     daily = daily.drop(columns_to_drop)
 
-# Add a clear dataset-level label even if CSV type inference read TRUE as bool.
-daily = daily.with_columns(pl.lit("SIMULATED").alias("dataset_label"))
+# Preserve source provenance. Mixed source rows are explicitly represented.
+origin_values = []
+for frame in (areas, clinic, pharmacy, weather, mobility, outbreaks):
+    if "data_origin" in frame.columns:
+        origin_values.extend(str(value).upper() for value in frame.get_column("data_origin").drop_nulls().unique().to_list())
+provenance = {"SIMULATED", "OBSERVED", "MIXED", "UNKNOWN"}
+origin_values = [value if value in provenance else "UNKNOWN" for value in origin_values]
+dataset_label = origin_values[0] if origin_values and len(set(origin_values)) == 1 else ("MIXED" if origin_values else "UNKNOWN")
+daily = daily.with_columns(pl.lit(dataset_label).alias("dataset_label"))
 
 
 # ---------------------------------------------------------------------------
@@ -440,4 +453,4 @@ print(f"Date range: {daily.get_column('date').min()} to {daily.get_column('date'
 print(f"Mobility edges: {mobility.height:,}")
 print(f"Synthetic outbreak events: {outbreaks.height}")
 print(f"Output folder: {OUTPUT_DIR}")
-print("Reminder: every record is SIMULATED and for prototype testing only.")
+print(f"Dataset provenance: {dataset_label}. Scores are heuristic prioritisation indicators, not clinical predictions.")
