@@ -4,4 +4,3 @@ python-multipart>=0.0.9
 polars>=1.0
 numpy>=1.26
 pandas>=2.0
-statsmodels>=0.14
