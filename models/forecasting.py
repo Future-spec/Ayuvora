@@ -7,9 +7,8 @@ bed demand exceeds 80% of available capacity.
 
 Pipeline:
   1. Load syndromic_and_ehr.csv and aggregate to daily clinic visits per h3_cell.
-  2. For each cell, fit a seasonal Holt-Winters (ExponentialSmoothing) model
-     with additive trend and seasonal period=7 (weekly cycle).
-  3. Fallback to a pure-numpy 7-day moving average if statsmodels fails.
+  2. For each cell, fit a least-squares trend with a 7-day seasonal shape.
+  3. Fallback to a pure-numpy 7-day moving average for short series.
   4. Forecast 14 days ahead for clinic_visits per cell.
   5. Translate forecasted visits to hospital bed strain:
          admission_rate = 0.05        (5% of clinic visits get admitted)
@@ -31,13 +30,8 @@ import pandas as pd
 from pathlib import Path
 from datetime import timedelta
 
-# Try importing statsmodels; if unavailable we fall back to pure-numpy MA.
-try:
-    from statsmodels.tsa.holtwinters import ExponentialSmoothing
-    STATSMODELS_AVAILABLE = True
-except Exception:  # pragma: no cover - depends on environment
-    ExponentialSmoothing = None
-    STATSMODELS_AVAILABLE = False
+# The integrated API uses a fast numpy model so it stays responsive on small
+# Render instances. statsmodels is not needed here.
 
 DATA_DIR = os.path.join("data", "clean")
 OUT_DIR = os.path.join("models", "output")
@@ -49,6 +43,7 @@ AVG_STAY_DAYS = 5          # average length of stay (days)
 STRAIN_THRESHOLD = 80.0    # strain_pct above this => "high strain"
 HORIZON = 14               # default forecast horizon (days)
 SEASONAL_PERIOD = 7        # weekly seasonality
+MAX_BACKTEST_WINDOWS = 6   # bounded refits keep the API response fast
 
 
 def load_data(syndromic_path=None, zones_path=None):
@@ -134,64 +129,38 @@ def _moving_average_forecast(series, horizon=HORIZON, window=7):
 
 
 def fit_and_forecast(cell_series, horizon=HORIZON):
+    """Forecast daily visits with a fast least-squares trend plus weekly shape.
+
+    The model fits a straight trend line to the recent series, then adds the
+    average weekday residual. A closed-form fit keeps the API fast on small
+    instances. Short series fall back to a 7-day moving average.
     """
-    Fit a seasonal Holt-Winters model to a single cell's daily visit series
-    and forecast `horizon` days ahead.
+    series = pd.Series(cell_series).astype(float).reset_index(drop=True).dropna()
+    values = series.to_numpy(dtype=float)
+    if values.size < 2 * SEASONAL_PERIOD:
+        return _moving_average_forecast(values, horizon=horizon), "moving_average"
 
-    Uses ExponentialSmoothing with:
-      - trend='add'      (additive trend)
-      - seasonal='add'   (additive weekly seasonality)
-      - seasonal_periods=7 (weekly cycle)
-      - damped_trend=False
-
-    If statsmodels is unavailable or fitting fails (e.g., too little data,
-    non-finite values, convergence problems), falls back to a pure-numpy
-    7-day moving average.
-
-    Parameters
-    ----------
-    cell_series : pd.Series or array-like
-        Historical daily clinic visits for one cell (chronological order).
-    horizon : int
-        Number of days to forecast.
-
-    Returns
-    -------
-    forecast : np.ndarray of float, length `horizon`.
-    model_used : str
-        "holt_winters" if the seasonal fit succeeded, else "moving_average".
-    """
-    series = pd.Series(cell_series).astype(float).reset_index(drop=True)
-
-    # Drop leading/trailing NaNs; statsmodels cannot handle them.
-    series = series.dropna()
-    if series.size < 2 * SEASONAL_PERIOD:
-        # Not enough history for a reliable seasonal fit -> use MA fallback.
-        return _moving_average_forecast(series.values, horizon=horizon), "moving_average"
-
-    if STATSMODELS_AVAILABLE:
-        try:
-            model = ExponentialSmoothing(
-                series,
-                trend="add",
-                seasonal="add",
-                seasonal_periods=SEASONAL_PERIOD,
-                damped_trend=False,
-                initialization_method="estimated",
-            )
-            fitted = model.fit(optimized=True)
-            forecast = fitted.forecast(horizon)
-            # Guard against non-finite or negative forecasts.
-            forecast = np.asarray(forecast, dtype=float)
-            if not np.all(np.isfinite(forecast)):
-                raise ValueError("non-finite forecast values")
-            forecast = np.clip(forecast, a_min=0.0, a_max=None)
-            return forecast, "holt_winters"
-        except Exception:
-            # Any fitting failure -> fall back to moving average.
-            pass
-
-    return _moving_average_forecast(series.values, horizon=horizon), "moving_average"
+    values = values[-min(values.size, 112):]
+    n = values.size
+    x = np.arange(n, dtype=float)
+    mean_x = float(x.mean())
+    mean_y = float(values.mean())
+    denominator = float(((x - mean_x) ** 2).sum())
+    slope = 0.0 if denominator == 0 else float(((x - mean_x) * (values - mean_y)).sum() / denominator)
+    # Damp the trend so a short spike does not run away.
+    slope *= 0.8
+    intercept = mean_y - slope * mean_x
+    trend_line = intercept + slope * x
+    residuals = values - trend_line
+    seasonal = np.zeros(SEASONAL_PERIOD, dtype=float)
+    for weekday in range(SEASONAL_PERIOD):
+        mask = (np.arange(n) % SEASONAL_PERIOD) == weekday
+        if mask.any():
+            seasonal[weekday] = float(residuals[mask].mean())
+    steps = np.arange(n, n + horizon)
+    forecast = intercept + slope * steps + seasonal[steps % SEASONAL_PERIOD]
+    forecast = np.where(np.isfinite(forecast), forecast, values[-1])
+    return np.clip(forecast, a_min=0.0, a_max=None), "seasonal_linear_trend"
 
 
 def forecast_cell(cell_id, daily_df, zones_df, horizon=HORIZON):
@@ -223,7 +192,7 @@ def forecast_cell(cell_id, daily_df, zones_df, horizon=HORIZON):
           "hospital_beds": int,
           "high_strain": bool,          # True if any day's strain_pct > 80%
           "max_strain_pct": float,      # peak strain over the horizon
-          "model_used": str,            # "holt_winters" or "moving_average"
+          "model_used": str,            # "seasonal_linear_trend" or "moving_average"
         }
     """
     cell_id = str(cell_id)
@@ -407,7 +376,13 @@ def _backtest_clinic(series, horizon=HORIZON):
     windows = 0
     holt_errors_all = []
     naive_errors_all = []
-    for t in range(min_train, n - horizon + 1):
+    last_origin = n - horizon
+    available = max(0, last_origin - min_train + 1)
+    step = max(1, available // MAX_BACKTEST_WINDOWS) if available else 1
+    origins = list(range(min_train, last_origin + 1, step)) if available else []
+    if origins and origins[-1] != last_origin:
+        origins.append(last_origin)
+    for t in origins:
         train = series[:t]
         actual = series[t:t + horizon]
         fc_holt, _ = fit_and_forecast(train, horizon=horizon)
@@ -473,7 +448,7 @@ def forecast_area(area_id, area_name, daily_df, horizon=HORIZON):
     forecast, model_used = fit_and_forecast(series, horizon=horizon) if series else (np.zeros(horizon), "moving_average")
     bt = _backtest_clinic(series, horizon=horizon)
     # uncertainty from holt errors if enough
-    errors = bt.get("holt_errors", []) if model_used == "holt_winters" else bt.get("naive_errors", [])
+    errors = bt.get("holt_errors", []) if model_used == "seasonal_linear_trend" else bt.get("naive_errors", [])
     if len(errors) >= horizon:
         std = float(np.std(errors, ddof=1))
         margin = 1.96 * std
@@ -490,8 +465,8 @@ def forecast_area(area_id, area_name, daily_df, horizon=HORIZON):
     else:
         uncertainty = {"available": False, "reason": "Insufficient historical forecast errors."}
 
-    if model_used == "holt_winters":
-        model_name = "Holt-Winters (additive trend, 7-day seasonality)"
+    if model_used == "seasonal_linear_trend":
+        model_name = "Least-squares trend with 7-day seasonal shape"
     else:
         model_name = "7-day moving average fallback"
 
