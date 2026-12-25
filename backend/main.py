@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -67,9 +68,13 @@ def identify(path: Path, requested: str | None = None) -> str:
 
 
 def run_script(script: Path, env: dict[str, str]) -> None:
+    started = time.perf_counter()
+    print(f"[analysis] start {script.name}", flush=True)
     result = subprocess.run([sys.executable, str(script)], cwd=ROOT, env={**os.environ, **env}, capture_output=True, text=True, timeout=180)
+    print(f"[analysis] done {script.name} in {time.perf_counter() - started:.1f}s rc={result.returncode}", flush=True)
     if result.returncode:
         detail = (result.stderr or result.stdout).strip().splitlines()[-1:] or ["analysis script failed"]
+        print(f"[analysis] {script.name}: {detail[0]}", flush=True)
         raise RuntimeError(detail[0])
 
 
@@ -148,6 +153,8 @@ def health() -> dict[str, str]:
 
 @app.post("/api/analysis")
 def analyse(files: list[UploadFile] = File(...), roles: str | None = None) -> dict[str, Any]:
+    request_started = time.perf_counter()
+    print(f"[analysis] received {len(files)} files", flush=True)
     if len(files) > 6:
         raise HTTPException(400, "At most six CSV files are accepted.")
     folder = WORK_ROOT / uuid.uuid4().hex
@@ -186,7 +193,9 @@ def analyse(files: list[UploadFile] = File(...), roles: str | None = None) -> di
             existing = (output_dir / "forecast_error.txt").read_text(encoding="utf-8") if (output_dir / "forecast_error.txt").exists() else ""
             (output_dir / "forecast_error.txt").write_text((existing + "\n" + str(exc)).strip(), encoding="utf-8")
         analysis_id = folder.name; ANALYSES[analysis_id] = folder
-        return result_payload(output_dir, analysis_id)
+        payload = result_payload(output_dir, analysis_id)
+        print(f"[analysis] complete in {time.perf_counter() - request_started:.1f}s", flush=True)
+        return payload
     except Exception as exc:
         shutil.rmtree(folder, ignore_errors=True)
         raise HTTPException(400, str(exc)) from exc
