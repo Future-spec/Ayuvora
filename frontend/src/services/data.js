@@ -1,7 +1,7 @@
 export const COLORS = { watch: '#ffc857', medium: '#ff9f1c', high: '#e11d5c', navy: '#201c4a' }
 const configured = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 const API = configured || (['localhost', '127.0.0.1'].includes(window.location.hostname) ? 'http://localhost:8000' : window.location.origin)
-const TIMEOUT_MS = 180000
+const TIMEOUT_MS = 600000
 async function request(url, options) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)

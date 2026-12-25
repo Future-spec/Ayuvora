@@ -49,7 +49,7 @@ AVG_STAY_DAYS = 5          # average length of stay (days)
 STRAIN_THRESHOLD = 80.0    # strain_pct above this => "high strain"
 HORIZON = 14               # default forecast horizon (days)
 SEASONAL_PERIOD = 7        # weekly seasonality
-MAX_BACKTEST_WINDOWS = 6   # bounded refits keep the API response fast
+MAX_BACKTEST_WINDOWS = 3   # few refits keep the free Render CPU inside the limit
 
 
 def load_data(syndromic_path=None, zones_path=None):

@@ -70,7 +70,7 @@ def identify(path: Path, requested: str | None = None) -> str:
 def run_script(script: Path, env: dict[str, str]) -> None:
     started = time.perf_counter()
     print(f"[analysis] start {script.name}", flush=True)
-    result = subprocess.run([sys.executable, str(script)], cwd=ROOT, env={**os.environ, **env}, capture_output=True, text=True, timeout=180)
+    result = subprocess.run([sys.executable, str(script)], cwd=ROOT, env={**os.environ, **env}, capture_output=True, text=True, timeout=480)
     print(f"[analysis] done {script.name} in {time.perf_counter() - started:.1f}s rc={result.returncode}", flush=True)
     if result.returncode:
         detail = (result.stderr or result.stdout).strip().splitlines()[-1:] or ["analysis script failed"]
