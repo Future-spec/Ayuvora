@@ -143,7 +143,7 @@ def result_payload(folder: Path, analysis_id: str) -> dict[str, Any]:
     edges = [{"from": names.get(row["origin_area_id"], row["origin_area_id"]), "to": names.get(row["destination_area_id"], row["destination_area_id"]), "trips": number(row.get("estimated_daily_trips")) or 0} for row in mobility]
 
     forecast = load_forecast(folder)
-    return {"analysis_id": analysis_id, "latest_date": latest_date, "zones": zones, "edges": edges, "forecast": forecast, "provenance": sorted({row.get("dataset_label", "UNKNOWN") for row in risk}), "method": "Interpretable rolling robust-anomaly heuristic; not a disease probability or clinical prediction."}
+    return {"analysis_id": analysis_id, "latest_date": latest_date, "zones": zones, "edges": edges, "forecast": forecast, "provenance": sorted({row.get("dataset_label", "UNKNOWN") for row in risk}), "method": ""}
 
 
 @app.get("/api/health")
