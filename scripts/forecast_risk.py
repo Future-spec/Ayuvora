@@ -69,32 +69,38 @@ def clamp(value: float, lower: float = 0.0, upper: float = 100.0) -> float:
     return max(lower, min(upper, value))
 
 
-def fit_holt(scores: list[float]):
-    """Fit a fast least-squares linear trend to the recent risk scores.
+def try_import_holt():
+    try:
+        from statsmodels.tsa.holtwinters import Holt
+        return Holt
+    except Exception:
+        return None
 
-    The function name is kept for compatibility with the risk payload.
-    A closed-form fit avoids the heavy model refits that stalled the API on
-    small Render instances.
-    """
-    if len(scores) < MIN_HISTORY:
+
+Holt = try_import_holt()
+
+
+def fit_holt(scores: list[float]):
+    if Holt is None or len(scores) < MIN_HISTORY:
         return None
-    window = scores[-min(len(scores), 56):]
-    n = len(window)
-    mean_x = (n - 1) / 2
-    mean_y = sum(window) / n
-    denominator = sum((x - mean_x) ** 2 for x in range(n))
-    if denominator == 0:
+    try:
+        fitted = Holt(scores, initialization_method="estimated").fit(optimized=True)
+        params = fitted.params
+        alpha = params.get("smoothing_level", params.get("smoothing_level"))
+        beta = params.get("smoothing_trend", params.get("smoothing_trend"))
+        level = float(fitted.level[-1]) if hasattr(fitted, "level") else float(fitted.fittedvalues.iloc[-1])
+        trend = float(fitted.trend[-1]) if hasattr(fitted, "trend") else 0.0
+        forecast = [float(x) for x in fitted.forecast(HORIZON)]
+        forecast = [clamp(x) for x in forecast]
+        return {
+            "alpha": None if alpha is None else float(alpha),
+            "beta": None if beta is None else float(beta),
+            "level": level,
+            "trend": trend,
+            "forecast": forecast,
+        }
+    except Exception:
         return None
-    slope = sum((x - mean_x) * (y - mean_y) for x, y in zip(range(n), window)) / denominator
-    level = mean_y + slope * mean_x
-    forecast = [clamp(level + slope * (step + 1)) for step in range(HORIZON)]
-    return {
-        "alpha": None,
-        "beta": None,
-        "level": level,
-        "trend": slope,
-        "forecast": forecast,
-    }
 
 
 def backtest(scores: list[float]) -> dict[str, Any]:
@@ -234,7 +240,7 @@ def main() -> None:
         trend = None
         alpha = None
         beta = None
-        model_name = "Least-squares linear trend"
+        model_name = "Holt's Linear Trend (double exponential smoothing)"
         uncertainty = {"available": False, "reason": "Insufficient historical forecast errors."}
 
         if insufficient:
@@ -259,7 +265,7 @@ def main() -> None:
                 beta = None
                 forecast_scores = [clamp(usable_scores[-1])] * HORIZON
             else:
-                model_name = "Least-squares linear trend"
+                model_name = "Holt's Linear Trend (double exponential smoothing)"
 
             if last_date is not None:
                 forecast_dates = [(last_date + timedelta(days=i + 1)).isoformat() for i in range(HORIZON)]
@@ -358,7 +364,7 @@ def build_explanation(model_name, trend, current_score, forecast_scores, bt, sel
     parts.append(f"Model: {model_name}.")
     if bt.get("sufficient_data"):
         parts.append(
-            f"Backtesting ({bt.get('windows')} windows): model MAE {bt.get('holt_mae')}, "
+            f"Backtesting ({bt.get('windows')} windows): Holt MAE {bt.get('holt_mae')}, "
             f"RMSE {bt.get('holt_rmse')}; naive MAE {bt.get('naive_mae')}, RMSE {bt.get('naive_rmse')}."
         )
         if selected_model == "naive_persistence":
