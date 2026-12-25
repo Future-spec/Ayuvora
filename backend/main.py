@@ -21,7 +21,10 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from csv_encoding import CSVEncodingError, decode_csv_bytes
+try:
+    from backend.csv_encoding import CSVEncodingError, decode_csv_bytes
+except ImportError:
+    from csv_encoding import CSVEncodingError, decode_csv_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK_ROOT = Path(os.environ.get("AYUVORA_WORK_ROOT", tempfile.gettempdir())) / "ayuvora-analyses"
@@ -40,9 +43,8 @@ ROLE_FILES = {"areas": "area_metadata.csv", "clinic": "clinic_reports.csv", "pha
 ANALYSES: dict[str, Path] = {}
 
 app = FastAPI(title="Ayuvora analysis API", version="1.0")
-import os as _os
-_cors_origins = _os.environ.get("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
-app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in _cors_origins if o.strip()], allow_methods=["*"], allow_headers=["*"])
+ALLOWED_ORIGINS = [origin.strip() for origin in (os.environ.get("AYUVORA_ALLOWED_ORIGINS") or os.environ.get("CORS_ORIGINS") or "*").split(",") if origin.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=["*"], allow_headers=["*"])
 
 
 def safe_name(name: str) -> str:
@@ -145,7 +147,7 @@ def health() -> dict[str, str]:
 
 
 @app.post("/api/analysis")
-async def analyse(files: list[UploadFile] = File(...), roles: str | None = None) -> dict[str, Any]:
+def analyse(files: list[UploadFile] = File(...), roles: str | None = None) -> dict[str, Any]:
     if len(files) > 6:
         raise HTTPException(400, "At most six CSV files are accepted.")
     folder = WORK_ROOT / uuid.uuid4().hex
@@ -156,7 +158,7 @@ async def analyse(files: list[UploadFile] = File(...), roles: str | None = None)
         for upload in files:
             if (upload.content_type and upload.content_type not in {"text/csv", "application/vnd.ms-excel", "application/octet-stream"}) or not (upload.filename or "").lower().endswith(".csv"):
                 raise ValueError(f"{upload.filename or 'file'} must be a CSV.")
-            content = await upload.read(MAX_FILE_BYTES + 1)
+            content = upload.file.read(MAX_FILE_BYTES + 1)
             if len(content) > MAX_FILE_BYTES:
                 raise ValueError(f"{upload.filename} exceeds the {MAX_FILE_BYTES} byte file limit.")
             filename = upload.filename or "upload.csv"

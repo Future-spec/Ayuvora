@@ -49,6 +49,7 @@ AVG_STAY_DAYS = 5          # average length of stay (days)
 STRAIN_THRESHOLD = 80.0    # strain_pct above this => "high strain"
 HORIZON = 14               # default forecast horizon (days)
 SEASONAL_PERIOD = 7        # weekly seasonality
+MAX_BACKTEST_WINDOWS = 6   # bounded refits keep the API response fast
 
 
 def load_data(syndromic_path=None, zones_path=None):
@@ -407,7 +408,13 @@ def _backtest_clinic(series, horizon=HORIZON):
     windows = 0
     holt_errors_all = []
     naive_errors_all = []
-    for t in range(min_train, n - horizon + 1):
+    last_origin = n - horizon
+    available = max(0, last_origin - min_train + 1)
+    step = max(1, available // MAX_BACKTEST_WINDOWS) if available else 1
+    origins = list(range(min_train, last_origin + 1, step)) if available else []
+    if origins and origins[-1] != last_origin:
+        origins.append(last_origin)
+    for t in origins:
         train = series[:t]
         actual = series[t:t + horizon]
         fc_holt, _ = fit_and_forecast(train, horizon=horizon)
