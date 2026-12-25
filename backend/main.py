@@ -242,15 +242,9 @@ def sandbox(analysis_id: str, request: SandboxRequest) -> dict[str, Any]:
     for row in risk_rows:
         if row["date"] == latest_date:
             origin_clinic[row["area_id"]] = number(row.get("clinic_score"))
-    area_id_by_name = {z["id"]: name for name, z in data["zones"].items()}
-    # reverse map name -> id
-    name_to_id = {z.get("name", name): z["id"] for name, z in data["zones"].items()}
-    # ensure identity
-    for name, z in data["zones"].items():
-        name_to_id[name] = z["id"]
-
     mobility_rows = read_rows(processed / "mobility_edges_clean.csv")
     filtered_edges = [r for r in mobility_rows if r.get("week_start") == week_start]
+    available_weeks = sorted({r.get("week_start", "") for r in mobility_rows if r.get("week_start")})
 
     # area names from areas file
     areas_rows = read_rows(processed / "area_metadata_clean.csv")
@@ -265,6 +259,7 @@ def sandbox(analysis_id: str, request: SandboxRequest) -> dict[str, Any]:
     total_baseline_trips = 0.0
     total_adjusted_trips = 0.0
     edge_records = []
+    unmatched_mobility_rows = 0
 
     for row in filtered_edges:
         origin_id = row["origin_area_id"]
@@ -272,6 +267,7 @@ def sandbox(analysis_id: str, request: SandboxRequest) -> dict[str, Any]:
         origin_name = area_name_by_id.get(origin_id, origin_id)
         dest_name = area_name_by_id.get(dest_id, dest_id)
         if origin_name not in name_set or dest_name not in name_set:
+            unmatched_mobility_rows += 1
             continue
         trips = number(row.get("estimated_daily_trips")) or 0.0
         isolation_mult = 1.0
@@ -287,10 +283,10 @@ def sandbox(analysis_id: str, request: SandboxRequest) -> dict[str, Any]:
             usable = True
             baseline_exposure[dest_name] += trips * origin_score / 100.0
             adjusted_exposure_raw[dest_name] += adjusted_trips * origin_score / 100.0
-        baseline_trips_by_area[dest_name] += trips
-        adjusted_trips_by_area[dest_name] += adjusted_trips
-        total_baseline_trips += trips
-        total_adjusted_trips += adjusted_trips
+            baseline_trips_by_area[dest_name] += trips
+            adjusted_trips_by_area[dest_name] += adjusted_trips
+            total_baseline_trips += trips
+            total_adjusted_trips += adjusted_trips
         edge_records.append({
             "from": origin_name,
             "to": dest_name,
@@ -332,15 +328,39 @@ def sandbox(analysis_id: str, request: SandboxRequest) -> dict[str, Any]:
     total_intervention_exposure = sum(intervention_exposure.values())
     total_abs_change = total_intervention_exposure - total_baseline_exposure
     total_pct_change = (total_abs_change / total_baseline_exposure * 100.0) if total_baseline_exposure else None
+    if not mobility_rows:
+        mobility_status = "unavailable"
+        mobility_message = "No mobility records are available; exposure calculations are unavailable."
+    elif not filtered_edges:
+        mobility_status = "unavailable"
+        mobility_message = f"No mobility links match the analysis week {week_start}; exposure calculations are unavailable. Available mobility weeks: {', '.join(available_weeks) or 'none'}."
+    elif unmatched_mobility_rows == len(filtered_edges):
+        mobility_status = "unavailable"
+        mobility_message = f"No mobility links for {week_start} match the analysed zones; exposure calculations are unavailable."
+    elif not usable_links:
+        mobility_status = "unavailable"
+        mobility_message = f"No links for {week_start} have usable origin clinic scores; exposure calculations are unavailable."
+    elif unmatched_mobility_rows or unavailable_links:
+        mobility_status = "partial"
+        mobility_message = f"Exposure calculations cover only {usable_links} usable link{'s' if usable_links != 1 else ''} for {week_start}; {unmatched_mobility_rows} links did not match analysed zones and {unavailable_links} lacked origin clinic scores."
+    else:
+        mobility_status = "available"
+        mobility_message = f"Exposure calculations cover all {usable_links} links for {week_start}."
+
+    if mobility_status == "unavailable":
+        for change in changes:
+            change.update(baseline_exposure=None, intervention_exposure=None, absolute_change=None,
+                          relative_change_percent=None, baseline_trips=None, adjusted_trips=None)
 
     reductions = sorted(
-        [{"area_name": c["area_name"], "reduction": round(c["baseline_exposure"] - c["intervention_exposure"], 2), "reduction_percent": (round((c["baseline_exposure"] - c["intervention_exposure"]) / c["baseline_exposure"] * 100.0, 1) if c["baseline_exposure"] else None)} for c in changes],
+        [{"area_name": c["area_name"], "reduction": round(c["baseline_exposure"] - c["intervention_exposure"], 2), "reduction_percent": (round((c["baseline_exposure"] - c["intervention_exposure"]) / c["baseline_exposure"] * 100.0, 1) if c["baseline_exposure"] else None)} for c in changes if c["baseline_exposure"] is not None],
         key=lambda x: x["reduction"],
         reverse=True,
     )
 
     return {
         "analysis_id": analysis_id,
+        "status": mobility_status,
         "observation_date": latest_date,
         "mobility_week_start": week_start,
         "baseline_unchanged": True,
@@ -358,14 +378,18 @@ def sandbox(analysis_id: str, request: SandboxRequest) -> dict[str, Any]:
             "usable_links": usable_links,
             "unavailable_links": unavailable_links,
             "total_links": usable_links + unavailable_links,
+            "mobility_status": mobility_status,
+            "mobility_message": mobility_message,
+            "matched_mobility_rows": len(filtered_edges),
+            "unmatched_mobility_rows": unmatched_mobility_rows,
         },
         "summary": {
-            "baseline_total_exposure": round(total_baseline_exposure, 2),
-            "intervention_total_exposure": round(total_intervention_exposure, 2),
-            "absolute_change": round(total_abs_change, 2),
+            "baseline_total_exposure": round(total_baseline_exposure, 2) if usable_links else None,
+            "intervention_total_exposure": round(total_intervention_exposure, 2) if usable_links else None,
+            "absolute_change": round(total_abs_change, 2) if usable_links else None,
             "percentage_change": None if total_pct_change is None else round(total_pct_change, 1),
-            "baseline_total_trips": round(total_baseline_trips, 2),
-            "adjusted_total_trips": round(total_adjusted_trips, 2),
+            "baseline_total_trips": round(total_baseline_trips, 2) if usable_links else None,
+            "adjusted_total_trips": round(total_adjusted_trips, 2) if usable_links else None,
         },
         "baseline_exposure_by_area": {c["area_name"]: c["baseline_exposure"] for c in changes},
         "intervention_exposure_by_area": {c["area_name"]: c["intervention_exposure"] for c in changes},

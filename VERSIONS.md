@@ -5,7 +5,7 @@ branches. Render runs one branch per service.
 
 | Version | Git branch | Risk forecast model | Clinic demand model |
 | --- | --- | --- | --- |
-| Light (fast) | `main` | Least-squares linear trend | Least-squares trend + 7-day seasonal shape |
+| Light (fast) | `main` | Least-squares linear trend, with transparent naive-persistence selection when backtesting wins | Least-squares trend + 7-day seasonal shape, with a 7-day moving-average fallback for short series |
 | Original | `original-version` | Holt's Linear Trend (statsmodels) | Holt-Winters (statsmodels) |
 
 ## Which model code is where

@@ -1,4 +1,4 @@
-export const COLORS = { watch: '#ffc857', medium: '#ff9f1c', high: '#e11d5c', navy: '#201c4a' }
+export const COLORS = { watch: '#ffc857', medium: '#ff9f1c', high: '#e11d5c', insufficient: '#94a3b8', navy: '#201c4a' }
 const configured = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 const API = configured || (['localhost', '127.0.0.1'].includes(window.location.hostname) ? 'http://localhost:8000' : window.location.origin)
 const TIMEOUT_MS = 180000
@@ -23,7 +23,7 @@ function transform(payload) {
   const zones = Object.fromEntries(Object.entries(payload.zones).map(([name, zone]) => [name, {
     ...zone,
     riskLevel: zone.risk_level || zone.level,
-    level: zone.level === 'LOW' ? 'watch' : zone.level === 'MODERATE' ? 'medium' : 'high',
+    level: zone.level === 'LOW' ? 'watch' : zone.level === 'MODERATE' ? 'medium' : zone.level === 'INSUFFICIENT_BASELINE' ? 'insufficient' : 'high',
     score: zone.score === null ? null : zone.score / 100,
   }]))
   return {
@@ -31,7 +31,7 @@ function transform(payload) {
     COLORS,
     ZONES: zones,
     SPREAD: payload.edges.map((edge) => [edge.from, edge.to]),
-    STATS: [[Object.keys(zones).length, 'Areas analysed'], [Object.values(zones).filter((zone) => zone.riskLevel === 'HIGH' || zone.riskLevel === 'CRITICAL').length, 'High / critical alerts'], [payload.latest_date, 'Latest observation'], ['N/A', 'Forecast'], ['Heuristic', 'Scoring method']],
+    STATS: [[Object.keys(zones).length, 'Areas analysed'], [Object.values(zones).filter((zone) => zone.riskLevel === 'HIGH' || zone.riskLevel === 'CRITICAL').length, 'High / critical alerts'], [payload.latest_date, 'Latest observation'], [payload.forecast?.available ? `${payload.forecast.horizon_days || '?'}-day` : 'Unavailable', 'Forecast'], ['Heuristic', 'Scoring method']],
     SIGNALS: ['clinic', 'pharmacy', 'mobility', 'weather'].map((key) => [key[0].toUpperCase() + key.slice(1), 'Connected']),
     datasets: {},
     FORECAST: payload.forecast,

@@ -357,9 +357,12 @@ def build_explanation(model_name, trend, current_score, forecast_scores, bt, sel
         parts.append(f"Highest forecast risk: {max(forecast_scores):.1f}/100 ({classify(max(forecast_scores))}).")
     parts.append(f"Model: {model_name}.")
     if bt.get("sufficient_data"):
+        selected_mae = bt.get("naive_mae") if selected_model == "naive_persistence" else bt.get("holt_mae")
+        selected_rmse = bt.get("naive_rmse") if selected_model == "naive_persistence" else bt.get("holt_rmse")
         parts.append(
-            f"Backtesting ({bt.get('windows')} windows): model MAE {bt.get('holt_mae')}, "
-            f"RMSE {bt.get('holt_rmse')}; naive MAE {bt.get('naive_mae')}, RMSE {bt.get('naive_rmse')}."
+            f"Backtesting ({bt.get('windows')} windows): selected model MAE {selected_mae}, "
+            f"RMSE {selected_rmse}; linear-trend MAE {bt.get('holt_mae')}, RMSE {bt.get('holt_rmse')}; "
+            f"naive MAE {bt.get('naive_mae')}, RMSE {bt.get('naive_rmse')}."
         )
         if selected_model == "naive_persistence":
             parts.append("The naive persistence model performed better in backtesting, so it was selected transparently.")

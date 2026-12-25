@@ -1,5 +1,6 @@
 import React from 'react'
 import { runSandbox } from '../services/data'
+import { riskMetrics, clinicMetrics } from '../services/forecastMetrics'
 
 export function Card({ title, note, children }) { return <section className="flex flex-col rounded-xl bg-white/95 p-3 shadow-md"><h2 className="font-bold text-[#201c4a]">{title}</h2>{note && <p className="mb-2 text-xs text-slate-500">{note}</p>}<div className="flex flex-1 flex-col justify-around">{children}</div></section> }
 
@@ -60,24 +61,25 @@ export function Sandbox({ analysisId, zoneNames }) {
       <p className="rounded bg-teal-50 p-2 text-teal-800">{result.disclaimer}</p>
       <p>Observation date: {result.observation_date} · Mobility week: {result.mobility_week_start}</p>
       <p>Usable links: {result.validation.usable_links} · Unavailable links: {result.validation.unavailable_links}</p>
+      <p className={`rounded p-2 ${result.validation.mobility_status === 'available' ? 'bg-slate-50 text-slate-700' : 'bg-amber-50 text-amber-800'}`}>{result.validation.mobility_message}</p>
       <div className="grid grid-cols-2 gap-2">
-        <div className="rounded bg-slate-50 p-2">Baseline exposure: <b>{result.summary.baseline_total_exposure}</b></div>
-        <div className="rounded bg-slate-50 p-2">Intervention exposure: <b>{result.summary.intervention_total_exposure}</b></div>
-        <div className="rounded bg-slate-50 p-2">Change: <b>{result.summary.absolute_change} ({result.summary.percentage_change}%)</b></div>
-        <div className="rounded bg-slate-50 p-2">Trips: <b>{result.summary.baseline_total_trips} → {result.summary.adjusted_total_trips}</b></div>
+        <div className="rounded bg-slate-50 p-2">Baseline exposure: <b>{result.summary.baseline_total_exposure ?? 'N/A'}</b></div>
+        <div className="rounded bg-slate-50 p-2">Intervention exposure: <b>{result.summary.intervention_total_exposure ?? 'N/A'}</b></div>
+        <div className="rounded bg-slate-50 p-2">Change: <b>{result.summary.absolute_change ?? 'N/A'} ({result.summary.percentage_change == null ? 'N/A' : `${result.summary.percentage_change}%`})</b></div>
+        <div className="rounded bg-slate-50 p-2">Trips: <b>{result.summary.baseline_total_trips ?? 'N/A'} → {result.summary.adjusted_total_trips ?? 'N/A'}</b></div>
       </div>
       <details>
         <summary className="cursor-pointer font-bold">Per-zone comparison</summary>
         <div className="mt-1 max-h-48 overflow-auto">
           <table className="w-full text-xs">
             <thead><tr><th className="text-left">Area</th><th>Baseline</th><th>Intervention</th><th>Change %</th></tr></thead>
-            <tbody>{result.changes.map((c) => <tr key={c.area_name}><td className="truncate">{c.area_name}</td><td>{c.baseline_exposure}</td><td>{c.intervention_exposure}</td><td>{c.relative_change_percent ?? 'N/A'}</td></tr>)}</tbody>
+            <tbody>{result.changes.map((c) => <tr key={c.area_name}><td className="truncate">{c.area_name}</td><td>{c.baseline_exposure ?? 'N/A'}</td><td>{c.intervention_exposure ?? 'N/A'}</td><td>{c.relative_change_percent ?? 'N/A'}</td></tr>)}</tbody>
           </table>
         </div>
       </details>
       <details>
         <summary className="cursor-pointer font-bold">Largest exposure reductions</summary>
-        <ul className="mt-1 list-disc pl-5">{result.largest_reductions.map((r) => <li key={r.area_name}>{r.area_name}: {r.reduction} ({r.reduction_percent}%)</li>)}</ul>
+        <ul className="mt-1 list-disc pl-5">{result.largest_reductions.length ? result.largest_reductions.map((r) => <li key={r.area_name}>{r.area_name}: {r.reduction} ({r.reduction_percent == null ? 'N/A' : `${r.reduction_percent}%`})</li>) : <li>Exposure calculations unavailable.</li>}</ul>
       </details>
       <details>
         <summary className="cursor-pointer font-bold">Mathematical explanation</summary>
@@ -116,6 +118,8 @@ export function Forecast({ analysis, selected, zones }) {
   const areaId = zone?.id
   const riskArea = forecast?.risk?.areas?.[areaId]
   const clinicArea = forecast?.clinic_demand?.areas?.[areaId]
+  const riskEvaluation = riskMetrics(riskArea)
+  const clinicEvaluation = clinicMetrics(clinicArea)
 
   if (!analysis) return <Card title="Forecast"><p className="text-sm text-slate-500">Run an analysis to see forecasts.</p></Card>
   if (!forecast || forecast.available === false) {
@@ -136,7 +140,7 @@ export function Forecast({ analysis, selected, zones }) {
         <p>Current risk: {riskArea.current_risk_score ?? 'N/A'} · Smoothed level: {riskArea.smoothed_level ?? 'N/A'} · Daily trend: {riskArea.daily_trend ?? 'N/A'}</p>
         <p>Highest forecast risk: {riskArea.highest_forecast_risk} ({riskArea.highest_forecast_category})</p>
         <p>Risk escalation: {riskArea.risk_escalation || 'N/A'}</p>
-        {riskArea.backtesting?.sufficient_data && <p>MAE: {riskArea.backtesting.holt_mae ?? riskArea.backtesting.naive_mae} · RMSE: {riskArea.backtesting.holt_rmse ?? riskArea.backtesting.naive_rmse} · Windows: {riskArea.backtesting.windows}</p>}
+        <p>MAE: {riskEvaluation.mae ?? 'N/A'} · RMSE: {riskEvaluation.rmse ?? 'N/A'} · Windows: {riskEvaluation.windows ?? 'N/A'}</p>
         <TimeSeriesChart observedDates={riskArea.historical.dates} observedValues={riskArea.historical.scores} forecastDates={riskArea.forecast_dates} forecastValues={riskArea.forecast_scores} />
         <p className="text-slate-500">Observed (solid) vs forecast (dashed).</p>
         {riskArea.uncertainty?.available && <p className="text-slate-500">Empirical interval: {riskArea.uncertainty.lower[0]}–{riskArea.uncertainty.upper[0]} … (95%, backtesting residuals; not calibrated).</p>}
@@ -157,7 +161,7 @@ export function Forecast({ analysis, selected, zones }) {
         <p className="font-semibold">{clinicArea.label}</p>
         <p>Model: <b>{clinicArea.model_name}</b></p>
         <p>Current visits: {clinicArea.current_visits ?? 'N/A'}</p>
-        {clinicArea.backtesting?.sufficient_data && <p>MAE: {clinicArea.backtesting.holt_mae} · RMSE: {clinicArea.backtesting.holt_rmse} · Windows: {clinicArea.backtesting.windows} (vs seasonal naive MAE {clinicArea.backtesting.seasonal_naive_mae})</p>}
+        <p>MAE: {clinicEvaluation.mae ?? 'N/A'} · RMSE: {clinicEvaluation.rmse ?? 'N/A'} · Windows: {clinicEvaluation.windows ?? 'N/A'}</p>
         <TimeSeriesChart observedDates={clinicArea.historical.dates} observedValues={clinicArea.historical.visits} forecastDates={clinicArea.forecast_dates} forecastValues={clinicArea.forecast_visits} />
         <details>
           <summary className="cursor-pointer font-bold">14-day predicted visits</summary>

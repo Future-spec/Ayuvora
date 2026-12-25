@@ -447,8 +447,11 @@ def forecast_area(area_id, area_name, daily_df, horizon=HORIZON):
     forecast_dates = [(last_date + pd.Timedelta(days=i + 1)).date().isoformat() for i in range(horizon)] if last_date is not None else []
     forecast, model_used = fit_and_forecast(series, horizon=horizon) if series else (np.zeros(horizon), "moving_average")
     bt = _backtest_clinic(series, horizon=horizon)
-    # uncertainty from holt errors if enough
-    errors = bt.get("holt_errors", []) if model_used == "seasonal_linear_trend" else bt.get("naive_errors", [])
+    # Backtest residuals are meaningful only for the selected model.
+    errors = {
+        "seasonal_linear_trend": bt.get("holt_errors", []),
+        "seasonal_naive": bt.get("naive_errors", []),
+    }.get(model_used, [])
     if len(errors) >= horizon:
         std = float(np.std(errors, ddof=1))
         margin = 1.96 * std
@@ -467,6 +470,8 @@ def forecast_area(area_id, area_name, daily_df, horizon=HORIZON):
 
     if model_used == "seasonal_linear_trend":
         model_name = "Least-squares trend with 7-day seasonal shape"
+    elif model_used == "seasonal_naive":
+        model_name = "Seasonal naive (last 7-day pattern)"
     else:
         model_name = "7-day moving average fallback"
 
@@ -481,6 +486,7 @@ def forecast_area(area_id, area_name, daily_df, horizon=HORIZON):
         "forecast_dates": forecast_dates,
         "forecast_visits": [round(float(v), 2) for v in forecast],
         "model_name": model_name,
+        "selected_model": model_used,
         "backtesting": bt_out,
         "hospital_capacity": {
             "available": False,

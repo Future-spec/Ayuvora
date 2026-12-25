@@ -3,8 +3,10 @@ import {
   MapContainer,
   TileLayer,
   Polygon,
-  Tooltip
+  Tooltip,
+  useMap
 } from 'react-leaflet'
+import { useEffect } from 'react'
 
 import {
   latLngToCell,
@@ -43,6 +45,17 @@ function getHexagon(zone) {
   return cellToBoundary(cell)
 }
 
+function FitZones({ zones }) {
+  const map = useMap()
+  useEffect(() => {
+    const points = Object.values(zones).flatMap((zone) => {
+      try { return getHexagon(zone) } catch { return [] }
+    })
+    if (points.length) map.fitBounds(points, { padding: [20, 20], maxZoom: 14 })
+  }, [map, zones])
+  return null
+}
+
 export default function MapView({
   selected,
   onSelect,
@@ -61,6 +74,7 @@ export default function MapView({
         attribution="&copy; OpenStreetMap contributors"
         url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
+      <FitZones zones={zones} />
 
       {/* H3 hexagonal risk zones */}
       {Object.entries(zones).map(([name, zone]) => (
