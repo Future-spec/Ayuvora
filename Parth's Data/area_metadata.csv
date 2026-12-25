@@ -1,0 +1,11 @@
+﻿area_id,area_name,latitude,longitude,population_estimate,h3_resolution,h3_cell,area_type,data_origin,is_simulated
+PUN01,Aundh,18.559,73.8077,82000,8,8860884247fffff,Illustrative locality zone; not an official ward boundary,SIMULATED,TRUE
+PUN02,Baner,18.559,73.7868,96000,8,886088420bfffff,Illustrative locality zone; not an official ward boundary,SIMULATED,TRUE
+PUN03,Kothrud,18.5074,73.8077,145000,8,886088509dfffff,Illustrative locality zone; not an official ward boundary,SIMULATED,TRUE
+PUN04,Shivajinagar,18.5308,73.8475,76000,8,88608850e5fffff,Illustrative locality zone; not an official ward boundary,SIMULATED,TRUE
+PUN05,Hadapsar,18.5089,73.9259,178000,8,8860885357fffff,Illustrative locality zone; not an official ward boundary,SIMULATED,TRUE
+PUN06,Viman Nagar,18.5679,73.9143,71000,8,886088510dfffff,Illustrative locality zone; not an official ward boundary,SIMULATED,TRUE
+PUN07,Yerawada,18.5515,73.8799,89000,8,8860885027fffff,Illustrative locality zone; not an official ward boundary,SIMULATED,TRUE
+PUN08,Kondhwa,18.4667,73.891,132000,8,8860885215fffff,Illustrative locality zone; not an official ward boundary,SIMULATED,TRUE
+PUN09,Bibwewadi,18.4655,73.866,105000,8,88608852ebfffff,Illustrative locality zone; not an official ward boundary,SIMULATED,TRUE
+PUN10,Katraj,18.4529,73.8677,118000,8,88608852c1fffff,Illustrative locality zone; not an official ward boundary,SIMULATED,TRUE

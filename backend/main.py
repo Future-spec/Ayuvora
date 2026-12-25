@@ -21,7 +21,10 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from backend.csv_encoding import CSVEncodingError, decode_csv_bytes
+try:
+    from backend.csv_encoding import CSVEncodingError, decode_csv_bytes
+except ImportError:
+    from csv_encoding import CSVEncodingError, decode_csv_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK_ROOT = Path(os.environ.get("AYUVORA_WORK_ROOT", tempfile.gettempdir())) / "ayuvora-analyses"
@@ -40,9 +43,8 @@ ROLE_FILES = {"areas": "area_metadata.csv", "clinic": "clinic_reports.csv", "pha
 ANALYSES: dict[str, Path] = {}
 
 app = FastAPI(title="Ayuvora analysis API", version="1.0")
-ALLOWED_ORIGINS = [origin.strip() for origin in os.environ.get("AYUVORA_ALLOWED_ORIGINS", "*").split(",") if origin.strip()]
+ALLOWED_ORIGINS = [origin.strip() for origin in (os.environ.get("AYUVORA_ALLOWED_ORIGINS") or os.environ.get("CORS_ORIGINS") or "*").split(",") if origin.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=["*"], allow_headers=["*"])
-
 
 
 def safe_name(name: str) -> str:
