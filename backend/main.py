@@ -40,7 +40,9 @@ ROLE_FILES = {"areas": "area_metadata.csv", "clinic": "clinic_reports.csv", "pha
 ANALYSES: dict[str, Path] = {}
 
 app = FastAPI(title="Ayuvora analysis API", version="1.0")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_methods=["*"], allow_headers=["*"])
+ALLOWED_ORIGINS = [origin.strip() for origin in os.environ.get("AYUVORA_ALLOWED_ORIGINS", "*").split(",") if origin.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+
 
 
 def safe_name(name: str) -> str:
@@ -143,7 +145,7 @@ def health() -> dict[str, str]:
 
 
 @app.post("/api/analysis")
-async def analyse(files: list[UploadFile] = File(...), roles: str | None = None) -> dict[str, Any]:
+def analyse(files: list[UploadFile] = File(...), roles: str | None = None) -> dict[str, Any]:
     if len(files) > 6:
         raise HTTPException(400, "At most six CSV files are accepted.")
     folder = WORK_ROOT / uuid.uuid4().hex
@@ -154,7 +156,7 @@ async def analyse(files: list[UploadFile] = File(...), roles: str | None = None)
         for upload in files:
             if (upload.content_type and upload.content_type not in {"text/csv", "application/vnd.ms-excel", "application/octet-stream"}) or not (upload.filename or "").lower().endswith(".csv"):
                 raise ValueError(f"{upload.filename or 'file'} must be a CSV.")
-            content = await upload.read(MAX_FILE_BYTES + 1)
+            content = upload.file.read(MAX_FILE_BYTES + 1)
             if len(content) > MAX_FILE_BYTES:
                 raise ValueError(f"{upload.filename} exceeds the {MAX_FILE_BYTES} byte file limit.")
             filename = upload.filename or "upload.csv"

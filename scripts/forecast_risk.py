@@ -27,6 +27,7 @@ OUTPUT_FILE = PROCESSED_DIR / "forecast_risk.json"
 
 HORIZON = 7
 MIN_HISTORY = 28
+MAX_BACKTEST_WINDOWS = 8
 CLASSIFICATIONS = ((80, "CRITICAL"), (60, "HIGH"), (30, "MODERATE"))
 
 
@@ -111,7 +112,13 @@ def backtest(scores: list[float]) -> dict[str, Any]:
     naive_abs: list[float] = []
     naive_sq: list[float] = []
     windows = 0
-    for t in range(min_train, n - horizon + 1):
+    last_origin = n - horizon
+    available = max(0, last_origin - min_train + 1)
+    step = max(1, available // MAX_BACKTEST_WINDOWS) if available else 1
+    origins = list(range(min_train, last_origin + 1, step)) if available else []
+    if origins and origins[-1] != last_origin:
+        origins.append(last_origin)
+    for t in origins:
         train = scores[:t]
         actual = scores[t:t + horizon]
         holt_fit = fit_holt(train)
